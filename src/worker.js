@@ -20,6 +20,19 @@ async function pinValido(request, env) {
 
 const aGasto = (r) => ({ id: r.id, fecha: r.fecha, monto: r.monto_cent / 100, cat: r.cat, nota: r.nota });
 
+// Valida los datos de un gasto. "catPermitida" deja conservar una categoría ya archivada al editar.
+async function validar(b, env, catPermitida = null) {
+  const cent = Math.round(Number(b && b.monto) * 100);
+  const fecha = b && typeof b.fecha === 'string' ? b.fecha : '';
+  const nota = b && typeof b.nota === 'string' ? b.nota.trim().slice(0, 200) : '';
+  if (!Number.isFinite(cent) || cent <= 0 || cent > 100000000) return { error: 'Monto inválido' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || Number.isNaN(Date.parse(fecha))) return { error: 'Fecha inválida' };
+  const cat = await env.DB.prepare('SELECT id FROM categorias WHERE id = ? AND (archivada = 0 OR id = ?)')
+    .bind(b.cat, catPermitida).first();
+  if (!cat) return { error: 'Categoría inválida' };
+  return { cent, fecha, nota, cat: b.cat };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -38,21 +51,27 @@ export default {
       }
 
       if (url.pathname === '/api/gastos' && request.method === 'POST') {
-        const b = await request.json().catch(() => null);
-        const cent = Math.round(Number(b && b.monto) * 100);
-        const fecha = b && typeof b.fecha === 'string' ? b.fecha : '';
-        const nota = b && typeof b.nota === 'string' ? b.nota.trim().slice(0, 200) : '';
-        if (!Number.isFinite(cent) || cent <= 0 || cent > 100000000) return json({ error: 'Monto inválido' }, 400);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || Number.isNaN(Date.parse(fecha))) return json({ error: 'Fecha inválida' }, 400);
-        const cat = await env.DB.prepare('SELECT id FROM categorias WHERE id = ? AND archivada = 0').bind(b.cat).first();
-        if (!cat) return json({ error: 'Categoría inválida' }, 400);
+        const v = await validar(await request.json().catch(() => null), env);
+        if (v.error) return json({ error: v.error }, 400);
         const r = await env.DB.prepare(
           'INSERT INTO gastos (fecha, monto_cent, cat, nota) VALUES (?, ?, ?, ?) RETURNING id, fecha, monto_cent, cat, nota'
-        ).bind(fecha, cent, b.cat, nota).first();
+        ).bind(v.fecha, v.cent, v.cat, v.nota).first();
         return json(aGasto(r), 201);
       }
 
       const m = url.pathname.match(/^\/api\/gastos\/(\d+)$/);
+      if (m && request.method === 'PUT') {
+        const id = Number(m[1]);
+        const actual = await env.DB.prepare('SELECT cat FROM gastos WHERE id = ?').bind(id).first();
+        if (!actual) return json({ error: 'No encontrado' }, 404);
+        const v = await validar(await request.json().catch(() => null), env, actual.cat);
+        if (v.error) return json({ error: v.error }, 400);
+        const r = await env.DB.prepare(
+          'UPDATE gastos SET fecha = ?, monto_cent = ?, cat = ?, nota = ? WHERE id = ? RETURNING id, fecha, monto_cent, cat, nota'
+        ).bind(v.fecha, v.cent, v.cat, v.nota, id).first();
+        return json(aGasto(r), 200);
+      }
+
       if (m && request.method === 'DELETE') {
         await env.DB.prepare('DELETE FROM gastos WHERE id = ?').bind(Number(m[1])).run();
         return json({ ok: true });
