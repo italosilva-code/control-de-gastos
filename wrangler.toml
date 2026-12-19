@@ -1,0 +1,11 @@
+name = "control-de-gastos"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gastos-db"
+database_id = "c75ffacf-fbd4-4d8f-ada5-cef8f0fa1468"

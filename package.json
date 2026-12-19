@@ -1,0 +1,14 @@
+{
+  "name": "control-de-gastos",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 execute gastos-db --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute gastos-db --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

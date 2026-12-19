@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Control de gastos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0f1115}
+  body{font-family:Inter,system-ui,sans-serif;color:#eceef3;-webkit-tap-highlight-color:transparent}
+  button,input{font-family:inherit}
+  input::placeholder{color:#9aa1b0}
+  button:disabled{opacity:.35;cursor:default}
+  #app{max-width:480px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  header{padding:calc(20px + env(safe-area-inset-top)) 20px 12px}
+  h1{margin:0;font-family:'Space Grotesk',sans-serif;font-size:26px}
+  h2{margin:0;font-size:17px;font-family:'Space Grotesk',sans-serif}
+  .sub{font-size:13px;color:#9aa1b0;margin-top:4px}
+  main{flex:1;min-height:0;overflow-y:auto;padding:0 20px 16px}
+  .col{display:flex;flex-direction:column;gap:14px}
+  .card{background:#1a1d24;border-radius:16px}
+  .vacio{background:#1a1d24;border-radius:16px;padding:28px 20px;text-align:center;color:#9aa1b0;font-size:14px;line-height:1.5}
+  .dot{width:12px;height:12px;border-radius:6px;flex-shrink:0}
+  .fila-btn{width:100%;min-height:56px;display:flex;align-items:center;gap:10px;padding:0;border:0;background:transparent;color:#eceef3;font-size:14px;text-align:left;cursor:pointer}
+  .chev{flex-shrink:0;transition:transform .15s}
+  .cat-btn{min-height:52px;display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:12px;color:#eceef3;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+  .item{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #2a2e38}
+  .muted{color:#9aa1b0}
+  nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:10px 12px calc(14px + env(safe-area-inset-bottom));background:#1a1d24;border-top:1px solid #2a2e38}
+  nav button{min-height:56px;border:0;border-radius:12px;font-size:12px;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+  .pin{display:flex;flex-direction:column;gap:14px;margin-top:40px}
+  .pin input{min-height:52px;border:0;border-radius:12px;padding:0 14px;font-size:20px;background:#1a1d24;color:#eceef3;text-align:center;letter-spacing:6px}
+  .primario{min-height:52px;border:0;border-radius:14px;background:#6d5ce8;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+  .linkbtn{border:0;background:transparent;color:#a99cff;font-size:14px;font-weight:600;cursor:pointer;min-height:44px;padding:0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+const NOMBRES_MES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const NOMBRES_DIA = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+const ICONOS = {
+  registrar: '<circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path>',
+  historial: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path>',
+  stats: '<path d="M21 12A9 9 0 1 1 12 3v9z"></path><path d="M15.5 3.6A9 9 0 0 1 20.4 8.5H15.5z"></path>'
+};
+
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const partes = (f) => f.split('-').map(Number);
+const hoy = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const diaSemana = (f) => { const [a, m, d] = partes(f); return NOMBRES_DIA[new Date(a, m - 1, d).getDay()]; };
+const larga = (f) => { const [a, m, d] = partes(f); return diaSemana(f) + ' ' + d + ' de ' + NOMBRES_MES[m - 1] + ' de ' + a; };
+const mesLargo = (c) => { const [a, m] = partes(c); const n = NOMBRES_MES[m - 1]; return n.charAt(0).toUpperCase() + n.slice(1) + ' ' + a; };
+const soles = (n) => 'S/ ' + (Number.isInteger(n) ? n : n.toFixed(2));
+const suma = (xs) => Math.round(xs.reduce((a, g) => a + g.monto, 0) * 100) / 100;
+
+const s = {
+  vista: 'cargando', abierta: null, mes: hoy().slice(0, 7), monto: '', cat: null, nota: '', aviso: '',
+  abiertos: {}, abiertosCat: {}, gastos: [], cats: [], pin: localStorage.getItem('gastos_pin') || '', error: ''
+};
+s.abiertos[hoy()] = true;
+
+async function api(ruta, opciones = {}) {
+  const r = await fetch(ruta, { ...opciones, headers: { 'content-type': 'application/json', 'x-pin': s.pin } });
+  if (r.status === 401) { const e = new Error('pin'); e.pin = true; throw e; }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Error');
+  return data;
+}
+
+async function cargar() {
+  try {
+    const d = await api('/api/datos');
+    s.cats = d.categorias; s.gastos = d.gastos;
+    const activas = s.cats.filter((c) => !c.archivada);
+    if (!s.cat || !activas.find((c) => c.id === s.cat)) s.cat = activas.length ? activas[0].id : null;
+    if (s.vista === 'cargando' || s.vista === 'pin') s.vista = 'registrar';
+    s.error = '';
+  } catch (e) {
+    if (e.pin) { s.vista = 'pin'; s.error = s.pin ? 'PIN incorrecto' : ''; }
+    else { s.vista = 'falla'; }
+  }
+  render();
+}
+
+const catInfo = (id) => s.cats.find((c) => c.id === id) || { nombre: 'Sin categoría', color: '#9aa1b0' };
+
+function vistaRegistrar() {
+  const cats = s.cats.filter((c) => !c.archivada).map((c) => {
+    const on = s.cat === c.id;
+    return `<button type="button" class="cat-btn" data-act="cat" data-id="${esc(c.id)}" aria-pressed="${on}" style="border:2px solid ${on ? '#8b7cf6' : '#1a1d24'};background:${on ? '#2a2550' : '#1a1d24'}"><span class="dot" style="background:${esc(c.color)}"></span><span>${esc(c.nombre)}</span></button>`;
+  }).join('');
+  return `<div class="col">
+    <div class="card" style="padding:12px 16px">
+      <label for="monto" class="muted" style="font-size:13px">Monto (S/)</label>
+      <input id="monto" inputmode="decimal" placeholder="0.00" value="${esc(s.monto)}" style="display:block;width:100%;border:0;background:transparent;font-family:'Space Grotesk',sans-serif;font-size:44px;font-weight:700;color:#eceef3;padding:0;outline:none">
+    </div>
+    <div style="font-size:13px;font-weight:600">Categoría</div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">${cats}</div>
+    <input id="nota" aria-label="Nota: qué compraste o qué hiciste" placeholder="¿Qué fue? Ej.: Spotify, cambio de aceite" maxlength="200" value="${esc(s.nota)}" style="min-height:44px;border:0;border-radius:12px;padding:0 14px;font-size:14px;background:#1a1d24;color:#eceef3">
+    <button type="button" class="primario" data-act="guardar">Guardar gasto</button>
+    <div role="status" style="font-size:14px;text-align:center;color:#a99cff;font-weight:600;min-height:20px">${esc(s.aviso)}</div>
+  </div>`;
+}
+
+function vistaHistorial() {
+  if (!s.gastos.length) return '<div class="vacio">Todavía no hay gastos. Registra el primero en la pestaña Registrar.</div>';
+  const meses = [...new Set(s.gastos.map((g) => g.fecha.slice(0, 7)))].sort().reverse();
+  const html = meses.map((mes) => {
+    const delMes = s.gastos.filter((g) => g.fecha.startsWith(mes));
+    const dias = [...new Set(delMes.map((g) => g.fecha))].sort().reverse();
+    const diasHtml = dias.map((f) => {
+      const delDia = delMes.filter((g) => g.fecha === f);
+      const abierto = !!s.abiertos[f];
+      const items = abierto ? `<div style="padding-bottom:6px">${delDia.map((g) => {
+        const c = catInfo(g.cat);
+        return `<div class="item"><span class="dot" style="background:${esc(c.color)}"></span><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;overflow-wrap:anywhere">${esc(g.nota || c.nombre)}</div><div class="muted" style="font-size:12px">${esc(c.nombre)}</div></div><div style="font-size:14px;font-weight:600">${soles(g.monto)}</div><button type="button" data-act="borrar" data-id="${g.id}" aria-label="Borrar gasto" style="width:44px;height:44px;border:0;background:transparent;color:#9aa1b0;font-size:20px;cursor:pointer">×</button></div>`;
+      }).join('')}</div>` : '';
+      return `<section class="card" style="padding:0 16px"><button type="button" class="fila-btn" data-act="dia" data-id="${f}" aria-expanded="${abierto}"><span style="flex:1;min-width:0;font-weight:600">${diaSemana(f)} ${partes(f)[2]}</span><span style="font-weight:700">${soles(suma(delDia))}</span><svg class="chev" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9aa1b0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(${abierto ? 180 : 0}deg)"><polyline points="6 9 12 15 18 9"></polyline></svg></button>${items}</section>`;
+    }).join('');
+    return `<div style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;justify-content:space-between;align-items:baseline;padding:6px 4px 0"><h2>${mesLargo(mes)}</h2><span class="muted" style="font-size:13px;font-weight:600">${soles(suma(delMes))}</span></div>${diasHtml}</div>`;
+  }).join('');
+  return `<div style="display:flex;flex-direction:column;gap:12px">${html}</div>`;
+}
+
+function claves() {
+  return [...new Set([...s.gastos.map((g) => g.fecha.slice(0, 7)), hoy().slice(0, 7)])].sort();
+}
+
+function vistaStats() {
+  const cl = claves();
+  const idx = cl.indexOf(s.mes);
+  const delMes = s.gastos.filter((g) => g.fecha.startsWith(s.mes));
+  const total = suma(delMes);
+  const porCat = s.cats.map((c) => ({ ...c, valor: suma(delMes.filter((g) => g.cat === c.id)) }))
+    .filter((c) => !c.archivada || c.valor > 0)
+    .sort((a, b) => b.valor - a.valor);
+  let acum = 0;
+  const tramos = porCat.filter((r) => r.valor > 0).map((r) => { const ini = acum; acum += (r.valor / total) * 100; return r.color + ' ' + ini + '% ' + acum + '%'; });
+  const lista = porCat.map((r) => `<button type="button" data-act="abrirCat" data-id="${esc(r.id)}" style="width:100%;min-height:48px;display:flex;align-items:center;gap:10px;padding:0;border:0;border-bottom:1px solid #2a2e38;background:transparent;color:#eceef3;font-size:14px;text-align:left;cursor:pointer"><span class="dot" style="background:${esc(r.color)}"></span><span style="flex:1">${esc(r.nombre)}</span><span class="muted">${total > 0 ? Math.round((r.valor / total) * 100) : 0}%</span><span style="font-weight:700;min-width:72px;text-align:right">${soles(r.valor)}</span><span aria-hidden="true" class="muted">›</span></button>`).join('');
+  return `<div class="col">
+    <div class="card" style="padding:18px;display:flex;flex-direction:column;align-items:center;gap:12px">
+      <div style="width:100%;display:flex;align-items:center;justify-content:space-between">
+        <button type="button" data-act="mes" data-d="-1" ${idx <= 0 ? 'disabled' : ''} aria-label="Mes anterior" style="width:44px;height:44px;border:0;border-radius:12px;background:#2a2e38;color:#eceef3;font-size:22px;cursor:pointer">‹</button>
+        <div style="font-size:16px;font-weight:700">${mesLargo(s.mes)}</div>
+        <button type="button" data-act="mes" data-d="1" ${idx >= cl.length - 1 ? 'disabled' : ''} aria-label="Mes siguiente" style="width:44px;height:44px;border:0;border-radius:12px;background:#2a2e38;color:#eceef3;font-size:22px;cursor:pointer">›</button>
+      </div>
+      <div role="img" aria-label="Gráfico circular de gastos por categoría; los valores están en la lista de abajo" style="width:200px;height:200px;border-radius:100px;background:${total > 0 ? 'conic-gradient(' + tramos.join(', ') + ')' : '#2a2e38'};display:flex;align-items:center;justify-content:center">
+        <div style="width:132px;height:132px;border-radius:66px;background:#1a1d24;display:flex;flex-direction:column;align-items:center;justify-content:center"><div class="muted" style="font-size:12px">Total</div><div style="font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700">${soles(total)}</div></div>
+      </div>
+      <div style="font-size:14px;text-align:center">${total > 0 ? 'Donde más gastas: ' + esc(porCat[0].nombre) : 'Sin gastos este mes'}</div>
+    </div>
+    <div class="card" style="padding:4px 16px">${lista}</div>
+  </div>`;
+}
+
+function catAbierto(llave) {
+  if (s.abiertosCat[llave] !== undefined) return s.abiertosCat[llave];
+  const [cat, mes] = llave.split('|');
+  const meses = [...new Set(s.gastos.filter((g) => g.cat === cat).map((g) => g.fecha.slice(0, 7)))].sort().reverse();
+  return meses[0] === mes;
+}
+
+function vistaCategoria() {
+  const deCat = s.gastos.filter((g) => g.cat === s.abierta);
+  const cl = [...new Set(deCat.map((g) => g.fecha.slice(0, 7)))].sort().reverse();
+  const grupos = cl.map((mes) => {
+    const delGrupo = deCat.filter((g) => g.fecha.startsWith(mes));
+    const llave = s.abierta + '|' + mes;
+    const abierto = catAbierto(llave);
+    const items = abierto ? `<div style="padding-bottom:4px">${delGrupo.map((g) => `<div style="display:flex;gap:10px;padding:12px 0;border-top:1px solid #2a2e38"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600;overflow-wrap:anywhere">${esc(g.nota || catInfo(g.cat).nombre)}</div><div class="muted" style="font-size:12px">${diaSemana(g.fecha)} ${partes(g.fecha)[2]}</div></div><div style="font-size:14px;font-weight:700">${soles(g.monto)}</div></div>`).join('')}</div>` : '';
+    return `<section class="card" style="padding:0 16px"><button type="button" class="fila-btn" style="font-size:15px" data-act="mescat" data-id="${esc(llave)}" aria-expanded="${abierto}"><span style="flex:1;min-width:0;font-weight:600">${mesLargo(mes)}</span><span style="font-weight:700">${soles(suma(delGrupo))}</span><svg class="chev" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9aa1b0" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(${abierto ? 180 : 0}deg)"><polyline points="6 9 12 15 18 9"></polyline></svg></button>${items}</section>`;
+  }).join('');
+  return `<div class="col">
+    <button type="button" class="linkbtn" data-act="volver" style="align-self:flex-start">‹ Volver a estadísticas</button>
+    <div style="display:flex;justify-content:space-between;font-weight:700;padding:0 4px"><span>Total registrado</span><span>${soles(suma(deCat))}</span></div>
+    ${deCat.length ? '' : '<div class="vacio">Esta categoría todavía no tiene gastos.</div>'}
+    ${grupos}
+  </div>`;
+}
+
+function vistaPin() {
+  return `<div class="pin"><div class="muted" style="text-align:center;font-size:14px">Escribe tu PIN para entrar</div><input id="pin" type="password" inputmode="numeric" autocomplete="current-password" aria-label="PIN"><div role="alert" style="color:#ef6b5b;text-align:center;font-size:14px;min-height:20px">${esc(s.error)}</div><button type="button" class="primario" data-act="entrar">Entrar</button></div>`;
+}
+
+function render() {
+  const app = document.getElementById('app');
+  const conNav = ['registrar', 'historial', 'stats', 'categoria'].includes(s.vista);
+  const titulo = s.vista === 'categoria' ? catInfo(s.abierta).nombre
+    : { registrar: 'Nuevo gasto', historial: 'Historial', stats: 'Estadísticas' }[s.vista] || 'Control de gastos';
+  let cuerpo = '';
+  if (s.vista === 'registrar') cuerpo = vistaRegistrar();
+  else if (s.vista === 'historial') cuerpo = vistaHistorial();
+  else if (s.vista === 'stats') cuerpo = vistaStats();
+  else if (s.vista === 'categoria') cuerpo = vistaCategoria();
+  else if (s.vista === 'pin') cuerpo = vistaPin();
+  else if (s.vista === 'falla') cuerpo = '<div class="vacio">No se pudo conectar. Revisa tu internet.<br><br><button type="button" class="linkbtn" data-act="reintentar">Reintentar</button></div>';
+  else cuerpo = '<div class="vacio">Cargando…</div>';
+  const nav = conNav ? '<nav>' + [['registrar', 'Registrar'], ['historial', 'Historial'], ['stats', 'Estadísticas']].map(([v, n]) => {
+    const on = s.vista === v || (v === 'stats' && s.vista === 'categoria');
+    return `<button type="button" data-act="tab" data-id="${v}" style="background:${on ? '#2a2550' : '#1a1d24'};color:${on ? '#c9c0ff' : '#9aa1b0'}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONOS[v]}</svg><span>${n}</span></button>`;
+  }).join('') + '</nav>' : '';
+  const main = app.querySelector('main');
+  const scroll = main ? main.scrollTop : 0;
+  app.innerHTML = `<header><h1>${esc(titulo)}</h1><div class="sub">${larga(hoy())}</div></header><main>${cuerpo}</main>${nav}`;
+  if (main) app.querySelector('main').scrollTop = scroll;
+}
+
+async function guardar() {
+  const n = Math.round(parseFloat(s.monto.replace(',', '.')) * 100) / 100;
+  if (!(n > 0)) { s.aviso = 'Escribe un monto mayor a 0'; return render(); }
+  if (!s.cat) { s.aviso = 'Elige una categoría'; return render(); }
+  try {
+    const g = await api('/api/gastos', { method: 'POST', body: JSON.stringify({ fecha: hoy(), monto: n, cat: s.cat, nota: s.nota.trim() }) });
+    s.gastos.unshift(g);
+    s.gastos.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id - a.id);
+    s.monto = ''; s.nota = ''; s.aviso = 'Guardado: ' + soles(n); s.abiertos[g.fecha] = true;
+  } catch (e) {
+    if (e.pin) { s.vista = 'pin'; s.error = 'PIN incorrecto'; } else { s.aviso = 'No se pudo guardar. Intenta de nuevo.'; }
+  }
+  render();
+}
+
+async function borrar(id) {
+  if (!confirm('¿Borrar este gasto?')) return;
+  try {
+    await api('/api/gastos/' + id, { method: 'DELETE' });
+    s.gastos = s.gastos.filter((g) => g.id !== id);
+  } catch (e) { alert('No se pudo borrar. Intenta de nuevo.'); }
+  render();
+}
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'monto') { s.monto = e.target.value; s.aviso = ''; }
+  if (e.target.id === 'nota') s.nota = e.target.value;
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.id === 'pin') document.querySelector('[data-act="entrar"]').click();
+});
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const { act, id, d } = el.dataset;
+  if (act === 'tab') { s.vista = id; s.aviso = ''; render(); }
+  else if (act === 'cat') { s.cat = id; render(); }
+  else if (act === 'guardar') guardar();
+  else if (act === 'dia') { s.abiertos[id] = !s.abiertos[id]; render(); }
+  else if (act === 'borrar') borrar(Number(id));
+  else if (act === 'mes') { const cl = claves(); const i = cl.indexOf(s.mes) + Number(d); if (cl[i]) { s.mes = cl[i]; render(); } }
+  else if (act === 'abrirCat') { s.abierta = id; s.vista = 'categoria'; render(); }
+  else if (act === 'volver') { s.vista = 'stats'; render(); }
+  else if (act === 'mescat') { s.abiertosCat[id] = !catAbierto(id); render(); }
+  else if (act === 'entrar') { s.pin = document.getElementById('pin').value.trim(); localStorage.setItem('gastos_pin', s.pin); s.vista = 'cargando'; render(); cargar(); }
+  else if (act === 'reintentar') { s.vista = 'cargando'; render(); cargar(); }
+});
+
+render();
+cargar();
+</script>
+</body>
+</html>
